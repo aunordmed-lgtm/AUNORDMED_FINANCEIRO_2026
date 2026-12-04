@@ -16,7 +16,7 @@ const DAY = 864e5
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez']
 
 const ETAPAS = {
-  emitida: { label: 'Emitida', tone: 'neutral' },
+  emitida: { label: 'Em aberto', tone: 'danger' },
   aguardando_aprovacao: { label: 'Aguardando aprovação', tone: 'info' },
   em_cobranca: { label: 'Em cobrança', tone: 'warn' },
   em_divergencia: { label: 'Divergência', tone: 'danger' },
@@ -189,6 +189,44 @@ function Flags({ list, conferida }) {
     </div>
   )
 }
+
+/* ---------- dois painéis (estilo planilha) ---------- */
+function statusNota(x) {
+if (x.recebida) return { label: 'Recebida', tone: 'success' }
+return ETAPAS[x.etapa] || ETAPAS.emitida
+}
+
+function SituacaoCell({ x }) {
+const p = x.prazo
+if (p.k === 'recebida') return <span className="nf3-sit ok">✓ Recebida{x.receb ? ` ${dm(x.receb)}` : ''}</span>
+if (p.k === 'sem_prazo') return <span className="nf3-sit muted" title="Cadastre o prazo na ficha do tomador">Sem regra de prazo</span>
+if (p.k === 'aguarda_base') return <span className="nf3-sit info">Aguarda {BASES_CURTO[x.regra.base]}</span>
+if (p.k === 'vencida') return <span className="nf3-sit danger">Vencida há {-p.d} dia{p.d === -1 ? '' : 's'}</span>
+const txt = p.d === 0 ? 'Vence hoje' : p.d === 1 ? 'Vence amanhã' : `Vence em ${p.d} dias`
+return <span className="nf3-sit warn">{txt}</span>
+}
+
+const CSS_PAINEIS = `
+.nf3-paineis{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;padding:12px}
+@media(max-width:1200px){.nf3-paineis{grid-template-columns:1fr}}
+.nf3-painel-tab{border:1px solid #e4e7ec;border-radius:10px;overflow-x:auto;background:#fff}
+.nf3-painel-tit{padding:8px 12px;font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#14532d;background:#f0fdf4;border-bottom:1px solid #e4e7ec}
+.nf3-tab2{width:100%}
+.nf3-tab2 thead th{height:40px;box-sizing:border-box;white-space:nowrap;vertical-align:middle}
+.nf3-tab2 tbody td{height:56px;box-sizing:border-box;padding-top:6px;padding-bottom:6px;vertical-align:middle;white-space:nowrap}
+.nf3-tab2 .nf3-tom{max-width:230px;overflow:hidden;text-overflow:ellipsis}
+.nf3-tab2 .c{text-align:center}
+.nf3-sit{display:inline-block;min-width:128px;text-align:center;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700}
+.nf3-sit.ok{color:#15803d}
+.nf3-sit.danger{background:#fecaca;color:#b91c1c}
+.nf3-sit.warn{background:#fde68a;color:#92400e}
+.nf3-sit.info{background:#dbeafe;color:#1d4ed8}
+.nf3-sit.muted{background:#f2f4f7;color:#667085;font-weight:600}
+.nf3-venc-red{color:#dc2626;font-weight:700}
+.nf3-rep{border:0;min-width:84px;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;font-family:inherit;cursor:pointer}
+.nf3-rep.pago{background:#ccfbf1;color:#0f766e}
+.nf3-rep.pend{background:#fbcfe8;color:#be185d}
+`
 
 /* ---------- gaveta de detalhes ---------- */
 function Drawer({ x, checks, onClose, onPatch, onMudarEtapa, onEditar, onExcluir, onComprovante, onAvisar, onAbrirTomadores }) {
@@ -441,7 +479,8 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
           if (view === 'conferencia') return -((checksPorId.get(x.id) || []).length)
           if (x.prazo.k === 'recebida') return 5e6 + (x.receb ? x.receb.getTime() / DAY : 0)
           return rank[x.prazo.k] * 1e6 + (x.prazo.d || 0)
-        case 'nf': return Number(digitos(x.nf)) || 0
+        case 'comp': return x.comp || ''
+case 'nf': return Number(digitos(x.nf)) || 0
         case 'tomador': return semAcento(x.tomador)
         case 'medico': return semAcento(x.medicos[0])
         case 'valor': return x.bruto
@@ -510,7 +549,16 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
     avisar(msg.replace('{n}', alvo.length))
   }
 
-  const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
+  const alternarRepasse = async (x) => {
+if (!x.recebida) { avisar('Esta nota ainda não foi recebida do tomador'); return }
+const marcar = !x.pagaMedico
+const ok = window.confirm(marcar ? `Marcar a NF ${nfCurta(x.nf)} como paga ao médico?` : `Desfazer o pagamento ao médico da NF ${nfCurta(x.nf)}?`)
+if (!ok) return
+await onMudarEtapa(x.raw, marcar ? 'repassada' : 'recebida')
+avisar(marcar ? 'Repasse marcado como pago' : 'Repasse voltou para pendente')
+}
+
+const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
   const ordenar = (k) => setSort((s) => (s.k === k ? { k, dir: -s.dir } : { k, dir: 1 }))
   const aberta = abertaId != null ? lista0.find((x) => x.id === abertaId) : null
   const visiveis = lista.slice(0, limite)
@@ -652,55 +700,103 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
         )}
 
         <div className="nf3-table-wrap">
-          <table className="nf3-table">
-            <thead>
-              <tr>
-                <th style={{ width: 36 }}><input type="checkbox" className="nf3-cb" checked={todosSel} onChange={toggleTodos} aria-label="Selecionar todas" /></th>
-                <Th k="nf">NF</Th>
-                <Th k="tomador">Tomador</Th>
-                <Th k="medico" cls="nf3-hide-sm">Médico</Th>
-                <Th k="valor" r>Valor</Th>
-                <Th k="prazo">{view === 'conferencia' ? 'Checagem automática' : view === 'repassar' ? 'Recebimento' : 'Prazo de recebimento'}</Th>
-                <Th k="etapa">Etapa</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {visiveis.map((x) => {
-                const e = ETAPAS[x.etapa]
-                const rowCls = view === 'receber' ? (x.prazo.k === 'vencida' ? 'row-vencida' : x.prazo.k === 'breve' ? 'row-breve' : '') : ''
-                return (
-                  <tr key={x.id} className={`${rowCls} ${sel.has(x.id) ? 'sel' : ''}`} onClick={() => setAbertaId(x.id)}>
-                    <td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" className="nf3-cb" checked={sel.has(x.id)} onChange={() => toggle(x.id)} aria-label={`Selecionar NF ${x.nf}`} /></td>
-                    <td>
-                      <div className="nf3-nf" title={x.nf}>{nfCurta(x.nf)}</div>
-                      <div className="nf3-mini">{x.emissao ? `emitida ${dm(x.emissao)}` : 'sem emissão'}</div>
-                    </td>
-                    <td>
-                      <div className="nf3-tom" title={x.tomador}>{x.tomador}</div>
-                      <div className="nf3-mini">Comp. {keyLabel(x.comp)}{x.regra ? ` · prazo ${x.regra.dias}d ${BASES_CURTO[x.regra.base]}` : ''}</div>
-                    </td>
-                    <td className="nf3-hide-sm"><div className="nf3-med" title={x.medicos.join(', ')}>{x.medicos[0] || '—'}{x.medicos.length > 1 ? ` +${x.medicos.length - 1}` : ''}</div></td>
-                    <td className="r">
-                      <div className="nf3-val">{brl(x.bruto)}</div>
-                      <div className="nf3-mini">{view === 'repassar' ? `repasse ${brl(x.repasse)}` : x.esperado != null ? `a receber ${brl(x.esperado)}` : `líq. ${brl(x.liquido)}`}</div>
-                    </td>
-                    <td>{view === 'conferencia' ? <Flags list={checksPorId.get(x.id) || []} conferida={x.conferida} /> : <PrazoCell x={x} hoje={hoje} />}</td>
-                    <td><Pill tone={e.tone}>{e.label}</Pill></td>
-                  </tr>
-                )
-              })}
-            </tbody>
-            {lista.length > 0 && (
-              <tfoot className="nf3-tfoot">
-                <tr>
-                  <td />
-                  <td colSpan={3}>{lista.length} nota(s)</td>
-                  <td className="r">{brl(soma(lista))}</td>
-                  <td colSpan={2} className="nf3-mini">{view === 'repassar' ? `repasse ${brl(soma(lista, 'repasse'))}` : `líquido ${brl(soma(lista, 'liquido'))} · margem ${brl(soma(lista, 'margem'))}`}</td>
-                </tr>
-              </tfoot>
-            )}
-          </table>
+          <style>{CSS_PAINEIS}</style>
+<div className="nf3-paineis">
+<div className="nf3-painel-tab">
+<div className="nf3-painel-tit">Notas emitidas</div>
+<table className="nf3-table nf3-tab2">
+<thead>
+<tr>
+<th style={{ width: 36 }}><input type="checkbox" className="nf3-cb" checked={todosSel} onChange={toggleTodos} aria-label="Selecionar todas" /></th>
+<Th k="comp">Competência</Th>
+<Th k="nf">NF</Th>
+<Th k="tomador">Tomador</Th>
+<Th k="emissao">Emissão</Th>
+<Th k="valor" r>Bruto</Th>
+<Th k="etapa">Status da nota</Th>
+</tr>
+</thead>
+<tbody>
+{visiveis.map((x) => {
+const st = statusNota(x)
+const rowCls = view === 'receber' ? (x.prazo.k === 'vencida' ? 'row-vencida' : x.prazo.k === 'breve' ? 'row-breve' : '') : ''
+return (
+<tr key={x.id} className={`${rowCls} ${sel.has(x.id) ? 'sel' : ''}`} onClick={() => setAbertaId(x.id)}>
+<td onClick={(ev) => ev.stopPropagation()}><input type="checkbox" className="nf3-cb" checked={sel.has(x.id)} onChange={() => toggle(x.id)} aria-label={`Selecionar NF ${x.nf}`} /></td>
+<td>{keyLabel(x.comp)}</td>
+<td><div className="nf3-nf" title={x.nf}>{nfCurta(x.nf)}</div></td>
+<td>
+<div className="nf3-tom" title={x.tomador}>{x.tomador}</div>
+<div className="nf3-mini" title={x.medicos.join(', ')}>{x.medicos[0] || 'sem médico'}{x.medicos.length > 1 ? ` +${x.medicos.length - 1}` : ''}</div>
+</td>
+<td>{dmy(x.emissao)}</td>
+<td className="r"><div className="nf3-val">{brl(x.bruto)}</div></td>
+<td><Pill tone={st.tone}>{st.label}</Pill></td>
+</tr>
+)
+})}
+</tbody>
+{lista.length > 0 && (
+<tfoot className="nf3-tfoot">
+<tr>
+<td />
+<td colSpan={4}>{lista.length} nota(s)</td>
+<td className="r">{brl(soma(lista))}</td>
+<td />
+</tr>
+</tfoot>
+)}
+</table>
+</div>
+
+<div className="nf3-painel-tab">
+<div className="nf3-painel-tit">Cobrança e repasse</div>
+<table className="nf3-table nf3-tab2">
+<thead>
+<tr>
+<Th k="prazo">{view === 'conferencia' ? 'Checagem automática' : 'Prazo de recebimento'}</Th>
+<th>Situação da cobrança</th>
+<th className="r">Repasse médico</th>
+<th className="c">Status do repasse</th>
+<th className="c">Pago ao médico em</th>
+</tr>
+</thead>
+<tbody>
+{visiveis.map((x) => {
+const rowCls = view === 'receber' ? (x.prazo.k === 'vencida' ? 'row-vencida' : x.prazo.k === 'breve' ? 'row-breve' : '') : ''
+const pagoEm = toDate(x.raw.data_pagamento)
+return (
+<tr key={x.id} className={`${rowCls} ${sel.has(x.id) ? 'sel' : ''}`} onClick={() => setAbertaId(x.id)}>
+<td>
+{view === 'conferencia'
+? <Flags list={checksPorId.get(x.id) || []} conferida={x.conferida} />
+: <span className={x.prazo.k === 'vencida' ? 'nf3-venc-red' : 'nf3-mini'} title={x.vencOrigem === 'regra' ? `Calculado: ${x.regra.dias} dias ${BASES[x.regra.base]}` : x.vencOrigem === 'nota' ? 'Vencimento informado na nota' : 'Sem vencimento'}>{x.venc ? dmy(x.venc) : '—'}</span>}
+</td>
+<td><SituacaoCell x={x} /></td>
+<td className="r">{brl(x.repasse)}</td>
+<td className="c" onClick={(ev) => ev.stopPropagation()}>
+<button type="button" className={`nf3-rep ${x.pagaMedico ? 'pago' : 'pend'}`} title={x.recebida ? 'Clique para alterar' : 'Aguardando recebimento do tomador'} onClick={() => alternarRepasse(x)}>
+{x.pagaMedico ? 'Pago' : 'Pendente'}
+</button>
+</td>
+<td className="c">{x.pagaMedico && pagoEm ? dmy(pagoEm) : ''}</td>
+</tr>
+)
+})}
+</tbody>
+{lista.length > 0 && (
+<tfoot className="nf3-tfoot">
+<tr>
+<td colSpan={2} className="nf3-mini">líquido {brl(soma(lista, 'liquido'))}</td>
+<td className="r">{brl(soma(lista, 'repasse'))}</td>
+<td colSpan={2} />
+</tr>
+</tfoot>
+)}
+</table>
+</div>
+</div>
+
           {lista.length === 0 && (
             <div className="nf3-empty">
               <b>{view === 'conferencia' && confFiltro === 'pendentes' ? 'Tudo conferido ✓' : 'Nenhuma nota aqui'}</b>
