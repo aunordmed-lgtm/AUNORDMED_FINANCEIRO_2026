@@ -6,6 +6,8 @@ import { brl, pct, fmtMes, uid } from '../lib/helpers'
 import * as XLSX from 'xlsx'
 import { ETAPAS, ORDEM_ETAPAS, etapaEfetiva, etapaDoStatus } from '../lib/etapas'
 import { CATEGORIAS_PARTICULARIDADE } from '../lib/particularidades'
+import { useNavigate } from 'react-router-dom'
+import { NotasFiscaisV3 } from './NotasFiscaisV3'
 
 function normalizarTxt(s) {
   return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -155,6 +157,11 @@ function calcNota(bruto, medsSel) {
 export function Notas({ notas, medicos, tomadores = [], extratoBancario = [], onRefresh }) {
   const { toast } = useToast()
   const [aba, setAba] = useState('lista')
+  const [menuAcoes, setMenuAcoes] = useState(false)
+  const navigate = useNavigate()
+  // Agrupamento das abas: Notas (nova lista + tabela completa) · Conciliação (conciliação + extrato) · Relatórios (período + planilha)
+  const GRUPO_DA_ABA = { lista: 'notas', classica: 'notas', prazos: 'notas', conciliacao: 'conc', extrato: 'conc', relatorio: 'rel', planilha: 'rel' }
+  const grupoAba = GRUPO_DA_ABA[aba] || 'notas'
   const [fPlanCompDe, setFPlanCompDe] = useState('')
   const [fPlanCompAte, setFPlanCompAte] = useState('')
   const [fPlanCaixa, setFPlanCaixa] = useState('') // '' | 'pago' | 'pendente'
@@ -1111,6 +1118,14 @@ export function Notas({ notas, medicos, tomadores = [], extratoBancario = [], on
     onRefresh()
   }
 
+  // Etapa única na nova lista: ajusta o status (que dispara a sincronização do extrato
+  // quando vira "Paga ao médico") e grava a etapa detalhada (cobrança, divergência...).
+  const mudarEtapaUnificada = async (nota, etapa) => {
+    const novoStatus = etapa === 'recebida' ? 'Recebida' : (etapa === 'repassada' || etapa === 'encerrada') ? 'Paga ao médico' : 'Emitida'
+    if (novoStatus !== nota.status) await alterarStatus(nota.id, novoStatus)
+    if (etapa !== etapaDoStatus(novoStatus) || (novoStatus === nota.status && etapaEfetiva(nota) !== etapa)) await alterarEtapa(nota.id, etapa)
+  }
+
   const gerarComprovante = async (nota) => {
     if (!nota.medicos_nota?.length) { toast('Esta nota não tem médicos vinculados.', 'error'); return }
     setLoading(true)
@@ -1261,30 +1276,62 @@ export function Notas({ notas, medicos, tomadores = [], extratoBancario = [], on
         }
         .med-hover-wrap:hover .med-hover-tooltip { display: block; }
       `}</style>
-      {/* Abas principais */}
-      <div style={{ display: 'flex', gap: 4, marginBottom: 14, borderBottom: '1px solid var(--border)' }}>
-        {[['lista','📄 Notas fiscais'],['relatorio','📊 Relatório por período'],['extrato','🏦 Extrato'],['planilha','📋 Planilha'],['prazos','📅 Prazos'],['conciliacao','🔄 Conciliação']].map(([id, label]) => (
-          <button key={id} onClick={() => setAba(id)} style={{ padding: '8px 18px', border: 'none', borderBottom: aba===id?'2px solid var(--g5)':'2px solid transparent', background: 'none', cursor: 'pointer', fontSize: 13, fontWeight: aba===id?600:400, color: aba===id?'var(--g3)':'var(--n5)', fontFamily: 'var(--sans)' }}>
-            {label}
-          </button>
-        ))}
-        {aba === 'lista' && (
+      {/* Barra superior: Notas · Conciliação · Relatórios */}
+      <div className="nf3-topbar">
+        <h1>Notas fiscais</h1>
+        <div className="nf3-nav">
+          {[['notas', 'Notas', 'lista'], ['conc', 'Conciliação', 'conciliacao'], ['rel', 'Relatórios', 'relatorio']].map(([g, label, primeira]) => (
+            <button key={g} className={grupoAba === g ? 'on' : ''} onClick={() => setAba(primeira)}>{label}</button>
+          ))}
+        </div>
+        <div className="nf3-sub">
+          {(grupoAba === 'notas' ? [['lista', 'Em aberto'], ['classica', 'Tabela completa']]
+            : grupoAba === 'conc' ? [['conciliacao', 'Conciliação'], ['extrato', 'Extrato']]
+            : [['relatorio', 'Por período'], ['planilha', 'Planilha']]).map(([id, label]) => (
+            <button key={id} className={aba === id ? 'on' : ''} onClick={() => setAba(id)}>{label}</button>
+          ))}
+        </div>
+        <span className="nf3-spacer" />
+        {grupoAba === 'notas' && (
           <>
-            <button className="btn btn-ghost btn-sm" style={{ marginLeft: 'auto' }} onClick={corrigirStatusUsandoExtratoExistente} disabled={corrigindoStatus}
-              title="Usa o extrato bancário já importado (mesmo de antes) pra corrigir retroativamente o status das notas que já foram pagas mas ficaram marcadas errado">
-              {corrigindoStatus ? '🔧 Corrigindo…' : '🔧 Corrigir status com extrato já importado'}
-            </button>
-            <button className="btn btn-ghost btn-sm" onClick={sincronizarTodasNotasPagas} disabled={sincronizandoExtrato}
-              title="Cria no extrato bancário os lançamentos que faltam para notas já marcadas como 'Paga ao médico' antes dessa sincronização existir">
-              {sincronizandoExtrato ? '🔄 Sincronizando…' : '🔄 Sincronizar extrato com notas pagas'}
-            </button>
-            <button className="btn btn-primary btn-sm" onClick={abrirNova}>+ Nova nota</button>
+            <div className="nf3-menu-wrap">
+              <button className="nf3-tbtn" onClick={() => setMenuAcoes(m => !m)}>
+                {corrigindoStatus ? '🔧 Corrigindo…' : sincronizandoExtrato ? '🔄 Sincronizando…' : 'Mais ações ▾'}
+              </button>
+              {menuAcoes && (
+                <div className="nf3-menu" onMouseLeave={() => setMenuAcoes(false)}>
+                  <button onClick={() => { setMenuAcoes(false); navigate('/importacao') }}>📥 Importar NFs<small>Lançar notas em lote</small></button>
+                  <button disabled={sincronizandoExtrato} onClick={() => { setMenuAcoes(false); sincronizarTodasNotasPagas() }}>
+                    🔄 Sincronizar extrato com notas pagas<small>Cria no extrato os lançamentos que faltam das notas já pagas ao médico</small>
+                  </button>
+                  <button disabled={corrigindoStatus} onClick={() => { setMenuAcoes(false); corrigirStatusUsandoExtratoExistente() }}>
+                    🔧 Corrigir status com extrato já importado<small>Corrige o status de notas pagas que ficaram marcadas errado</small>
+                  </button>
+                </div>
+              )}
+            </div>
+            <button className="nf3-tbtn primary" onClick={abrirNova}>+ Nova nota</button>
           </>
         )}
       </div>
 
-      {/* ABA LISTA */}
+      {/* NOVA LISTA (em aberto, prazos e conferência do dia 15) */}
       {aba === 'lista' && (
+        <NotasFiscaisV3
+          notas={notas}
+          tomadores={tomadores}
+          onRefresh={onRefresh}
+          onMudarEtapa={mudarEtapaUnificada}
+          onEditar={abrirEditar}
+          onExcluir={excluir}
+          onComprovante={gerarComprovante}
+          onAvisar={abrirAvisoEmissao}
+          onAbrirTomadores={() => navigate('/tomadores')}
+        />
+      )}
+
+      {/* TABELA COMPLETA (lista antiga, com todos os filtros) */}
+      {aba === 'classica' && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 10, marginBottom: 14 }}>
             <div className="kpi">
