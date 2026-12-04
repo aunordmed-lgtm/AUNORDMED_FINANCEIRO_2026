@@ -554,6 +554,7 @@ if (!x.recebida) { avisar('Esta nota ainda não foi recebida do tomador'); retur
 const marcar = !x.pagaMedico
 const ok = window.confirm(marcar ? `Marcar a NF ${nfCurta(x.nf)} como paga ao médico?` : `Desfazer o pagamento ao médico da NF ${nfCurta(x.nf)}?`)
 if (!ok) return
+await supabase.from('notas_fiscais').update({ data_pagamento: marcar ? isoDate(new Date()) : null }).eq('id', x.id)
 await onMudarEtapa(x.raw, marcar ? 'repassada' : 'recebida')
 avisar(marcar ? 'Repasse marcado como pago' : 'Repasse voltou para pendente')
 }
@@ -765,6 +766,7 @@ return (
 {visiveis.map((x) => {
 const rowCls = view === 'receber' ? (x.prazo.k === 'vencida' ? 'row-vencida' : x.prazo.k === 'breve' ? 'row-breve' : '') : ''
 const pagoEm = toDate(x.raw.data_pagamento)
+const pagoAprox = !pagoEm && x.etapa === 'repassada' ? toDate(x.raw.etapa_atualizada_em) : null
 return (
 <tr key={x.id} className={`${rowCls} ${sel.has(x.id) ? 'sel' : ''}`} onClick={() => setAbertaId(x.id)}>
 <td>
@@ -779,7 +781,7 @@ return (
 {x.pagaMedico ? 'Pago' : 'Pendente'}
 </button>
 </td>
-<td className="c">{x.pagaMedico && pagoEm ? dmy(pagoEm) : ''}</td>
+<td className="c">{x.pagaMedico && pagoEm ? dmy(pagoEm) : x.pagaMedico && pagoAprox ? <span className="nf3-mini" title="Data em que a nota foi marcada como repassada (sem data de pagamento registrada)">{dmy(pagoAprox)}</span> : ''}</td>
 </tr>
 )
 })}
