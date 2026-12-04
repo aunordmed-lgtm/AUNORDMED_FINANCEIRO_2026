@@ -8,6 +8,7 @@ import { supabase } from '../lib/supabase'
 import { registrarAuditoria, emailLogado } from '../lib/auditoria'
 import { brl } from '../lib/helpers'
 import './NotasFiscaisV3.css'
+import * as XLSX from 'xlsx'
 
 const DIAS_ALERTA = 5
 const DIA_LIMITE_CONFERENCIA = 15
@@ -206,6 +207,15 @@ const txt = p.d === 0 ? 'Vence hoje' : p.d === 1 ? 'Vence amanhã' : `Vence em $
 return <span className="nf3-sit warn">{txt}</span>
 }
 
+function situacaoTexto(x) {
+const p = x.prazo
+if (p.k === 'recebida') return 'Recebida' + (x.receb ? ` ${dmy(x.receb)}` : '')
+if (p.k === 'sem_prazo') return 'Sem regra de prazo'
+if (p.k === 'aguarda_base') return `Aguarda ${BASES_CURTO[x.regra.base]}`
+if (p.k === 'vencida') return `Vencida há ${-p.d} dia${p.d === -1 ? '' : 's'}`
+return p.d === 0 ? 'Vence hoje' : p.d === 1 ? 'Vence amanhã' : `Vence em ${p.d} dias`
+}
+
 const CSS_PAINEIS = `
 .nf3-paineis{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px;padding:12px}
 @media(max-width:1200px){.nf3-paineis{grid-template-columns:1fr}}
@@ -226,6 +236,35 @@ const CSS_PAINEIS = `
 .nf3-rep{border:0;min-width:84px;padding:3px 10px;border-radius:6px;font-size:12px;font-weight:700;font-family:inherit;cursor:pointer}
 .nf3-rep.pago{background:#ccfbf1;color:#0f766e}
 .nf3-rep.pend{background:#fbcfe8;color:#be185d}
+.nf3-kpis.nf3-kpis5{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:1150px){.nf3-kpis.nf3-kpis5{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.nf3 .nf3-kpi{border-radius:14px;padding:16px 18px 14px;overflow:hidden;border-color:#eaecf0}
+.nf3 .nf3-kpi::after{content:'';position:absolute;left:0;right:0;top:0;height:3px;background:#12b76a;opacity:.9}
+.nf3 .nf3-kpi.danger::after{background:#f04438}
+.nf3 .nf3-kpi.warn::after{background:#f79009}
+.nf3 .nf3-kpi.roxo::after{background:#7a5af8}
+.nf3 .nf3-kpi.roxo .nf3-kpi-val{color:#6941c6}
+.nf3 .nf3-kpi-label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;font-weight:650;color:#667085}
+.nf3 .nf3-kpi-val{font-size:24px;font-variant-numeric:tabular-nums}
+.nf3-filtro-ativo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;font-size:12.5px;color:#475467}
+.nf3-filtro-ativo b{background:#ecfdf3;color:#067647;border:1px solid #abefc6;border-radius:999px;padding:3px 10px;font-weight:600}
+.nf3-export{display:inline-flex;gap:6px}
+.nf3-painel-tab{border-color:#eaecf0;border-radius:14px;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.nf3-painel-tit{background:#fff;color:#344054;display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #f2f4f7}
+.nf3-painel-tit::before{content:'';width:8px;height:8px;border-radius:50%;background:#12b76a}
+.nf3-paineis>.nf3-painel-tab:nth-child(2) .nf3-painel-tit::before{background:#7a5af8}
+.nf3-tab2 thead th{background:#f9fafb;color:#667085;font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;border-bottom:1px solid #eaecf0}
+.nf3-tab2 tbody td{border-bottom:1px solid #f2f4f7}
+.nf3-tab2 th,.nf3-tab2 td{padding-left:10px;padding-right:10px}
+.nf3-tab2 tbody tr:last-child td{border-bottom:0}
+.nf3-tab2 .nf3-val{font-variant-numeric:tabular-nums}
+.nf3-sit,.nf3-rep{border-radius:999px}
+.nf3-sit.ok{background:#ecfdf3;color:#067647}
+.nf3-sit.danger{background:#fef3f2;color:#b42318;box-shadow:inset 0 0 0 1px #fecdca}
+.nf3-sit.warn{background:#fffaeb;color:#b54708;box-shadow:inset 0 0 0 1px #fedf89}
+.nf3-sit.info{background:#eff8ff;color:#175cd3}
+.nf3-rep.pago{background:#f0fdf9;color:#107569;box-shadow:inset 0 0 0 1px #99f6e0}
+.nf3-rep.pend{background:#fdf2fa;color:#c11574;box-shadow:inset 0 0 0 1px #fcceee}
 `
 
 /* ---------- gaveta de detalhes ---------- */
@@ -397,6 +436,18 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
     () => notas.map((n) => normalizar(local[n.id] ? { ...n, ...local[n.id] } : n, hoje, regraDe(n))),
     [notas, local, hoje, regraDe]
   )
+// O painel (balões e contagens das abas) segue os filtros de tomador, médico e busca
+const passaFiltros = useMemo(() => {
+const q = semAcento(busca.trim())
+return (x) => {
+if (tomador && x.tomador !== tomador) return false
+if (medico && !x.medicos.includes(medico)) return false
+if (q && !semAcento(`${x.nf} ${x.tomador} ${x.medicos.join(' ')} ${x.cnpj}`).includes(q)) return false
+return true
+}
+}, [busca, tomador, medico])
+const listaF = useMemo(() => lista0.filter(passaFiltros), [lista0, passaFiltros])
+
 
   const duplicadas = useMemo(() => {
     const g = new Map()
@@ -423,20 +474,20 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
 
   const grupos = useMemo(() => {
     const mesDaNota = (x) => ymKey(x.emissao) || x.comp
-    const aReceber = lista0.filter((x) => !x.recebida && x.etapa !== 'encerrada')
+    const aReceber = listaF.filter((x) => !x.recebida && x.etapa !== 'encerrada')
     return {
       aReceber,
-      aRepassar: lista0.filter((x) => x.recebida && !x.pagaMedico),
-      concluidas: lista0.filter((x) => x.pagaMedico),
-      confAlvo: lista0.filter((x) => mesDaNota(x) === jan.alvoKey),
-      confAtual: lista0.filter((x) => mesDaNota(x) === jan.atualKey),
+      aRepassar: listaF.filter((x) => x.recebida && !x.pagaMedico),
+      concluidas: listaF.filter((x) => x.pagaMedico),
+      confAlvo: listaF.filter((x) => mesDaNota(x) === jan.alvoKey),
+      confAtual: listaF.filter((x) => mesDaNota(x) === jan.atualKey),
       vencidas: aReceber.filter((x) => x.prazo.k === 'vencida'),
       breve: aReceber.filter((x) => x.prazo.k === 'breve'),
       semPrazo: aReceber.filter((x) => x.prazo.k === 'sem_prazo'),
       aguardando: aReceber.filter((x) => x.prazo.k === 'aguarda_base'),
       diverg: aReceber.filter((x) => x.etapa === 'em_divergencia'),
     }
-  }, [lista0, jan])
+  }, [listaF, jan])
   const { aReceber, aRepassar, concluidas, confAlvo, confAtual, vencidas, breve, semPrazo, aguardando, diverg } = grupos
   const confPend = confAlvo.filter((x) => !x.conferida)
   const confPendAtual = confAtual.filter((x) => !x.conferida)
@@ -449,7 +500,7 @@ export function NotasFiscaisV3({ notas, tomadores = [], onRefresh, onMudarEtapa,
   const base = view === 'receber' ? aReceber
     : view === 'repassar' ? aRepassar
       : view === 'conferencia' ? (confMes === 'alvo' ? confAlvo : confAtual)
-        : view === 'concluidas' ? concluidas : lista0
+        : view === 'concluidas' ? concluidas : listaF
 
   const lista = useMemo(() => {
     const q = semAcento(busca.trim())
@@ -558,6 +609,88 @@ await supabase.from('notas_fiscais').update({ data_pagamento: marcar ? isoDate(n
 await onMudarEtapa(x.raw, marcar ? 'repassada' : 'recebida')
 avisar(marcar ? 'Repasse marcado como pago' : 'Repasse voltou para pendente')
 }
+/* ---------- filtros ativos + exportação (Excel / PDF) ---------- */
+const NOMES_VIEW = { receber: 'Em aberto', repassar: 'A repassar', conferencia: 'Conferência', concluidas: 'Concluídas', todas: 'Todas' }
+const NOMES_CHIP = { vencidas: 'Vencidas', breve: `Vencem em até ${DIAS_ALERTA} dias`, aguarda: 'Aguardando aceite', sem_prazo: 'Sem regra', divergencia: 'Divergência' }
+const filtrosPainel = [tomador && `Tomador: ${tomador}`, medico && `Médico: ${medico}`, busca.trim() && `Busca: "${busca.trim()}"`].filter(Boolean)
+const filtrosExport = [...filtrosPainel, view === 'receber' && chip !== 'todas' && NOMES_CHIP[chip]].filter(Boolean)
+const limparFiltros = () => { setBusca(''); setTomador(''); setMedico('') }
+const aReceberDe = (x) => (x.esperado != null ? x.esperado : x.bruto)
+const pagoEmDe = (x) => toDate(x.raw.data_pagamento) || (x.etapa === 'repassada' ? toDate(x.raw.etapa_atualizada_em) : null)
+const nomeArquivo = (ext) => `Notas_${semAcento(NOMES_VIEW[view]).replace(/\s+/g, '_')}_${isoDate(hoje)}.${ext}`
+
+const exportarExcel = () => {
+if (!lista.length) return
+const cab = ['Competência', 'NF', 'Tomador', 'CNPJ/CPF', 'Médico(s)', 'Emissão', 'Bruto', 'Líquido', 'A receber', 'Status da nota', 'Prazo de recebimento', 'Situação da cobrança', 'Repasse médico', 'Status do repasse', 'Pago ao médico em']
+const linhas = lista.map((x) => {
+const pg = x.pagaMedico ? pagoEmDe(x) : null
+return [keyLabel(x.comp), x.nf, x.tomador, x.cnpj, x.medicos.join(', '), x.emissao ? dmy(x.emissao) : '', x.bruto, x.liquido, aReceberDe(x), statusNota(x).label, x.venc ? dmy(x.venc) : '', situacaoTexto(x), x.repasse, x.pagaMedico ? 'Pago' : 'Pendente', pg ? dmy(pg) : '']
+})
+const total = ['TOTAL', `${lista.length} nota(s)`, '', '', '', '', soma(lista), soma(lista, 'liquido'), lista.reduce((s, x) => s + aReceberDe(x), 0), '', '', '', soma(lista, 'repasse'), '', '']
+const info = [[`Notas fiscais — ${NOMES_VIEW[view]}`], [`Gerado em ${dmy(new Date())}${filtrosExport.length ? ' · ' + filtrosExport.join(' · ') : ''}`], []]
+const ws = XLSX.utils.aoa_to_sheet([...info, cab, ...linhas, total])
+const r0 = info.length
+for (let r = r0 + 1; r <= r0 + linhas.length + 1; r++) {
+[6, 7, 8, 12].forEach((c) => {
+const cel = ws[XLSX.utils.encode_cell({ r, c })]
+if (cel && typeof cel.v === 'number') cel.z = '"R$" #,##0.00'
+})
+}
+ws['!cols'] = [11, 16, 42, 20, 32, 12, 14, 14, 14, 16, 14, 22, 15, 15, 15].map((w) => ({ wch: w }))
+ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: r0, c: 0 }, e: { r: r0 + linhas.length, c: cab.length - 1 } }) }
+const wb = XLSX.utils.book_new()
+XLSX.utils.book_append_sheet(wb, ws, NOMES_VIEW[view])
+XLSX.writeFile(wb, nomeArquivo('xlsx'))
+avisar('Excel gerado')
+}
+
+const exportarPDF = () => {
+if (!lista.length) return
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+const venc = lista.filter((x) => x.prazo.k === 'vencida')
+const resumo = [
+['Notas', String(lista.length)],
+['Faturado (bruto)', brl(soma(lista))],
+['A receber', brl(lista.reduce((s, x) => s + aReceberDe(x), 0))],
+['Vencidas', `${venc.length} · ${brl(soma(venc))}`],
+['Repasse médico', brl(soma(lista, 'repasse'))],
+]
+const cls = (x) => (x.prazo.k === 'vencida' ? 'v' : x.prazo.k === 'recebida' ? 'ok' : x.prazo.k === 'sem_prazo' ? 'm' : 'a')
+const linhas = lista.map((x) => {
+const pg = x.pagaMedico ? pagoEmDe(x) : null
+const st = statusNota(x)
+return `<tr><td>${esc(keyLabel(x.comp))}</td><td>${esc(nfCurta(x.nf))}</td><td class="tom">${esc(x.tomador)}<small>${esc(x.medicos.join(', ') || 'sem médico')}</small></td><td>${esc(x.emissao ? dmy(x.emissao) : '—')}</td><td class="r">${esc(brl(x.bruto))}</td><td><span class="p ${x.recebida ? 'ok' : 'v'}">${esc(st.label)}</span></td><td class="${x.prazo.k === 'vencida' ? 'red' : ''}">${esc(x.venc ? dmy(x.venc) : '—')}</td><td><span class="p ${cls(x)}">${esc(situacaoTexto(x))}</span></td><td class="r">${esc(brl(x.repasse))}</td><td><span class="p ${x.pagaMedico ? 'pg' : 'pd'}">${x.pagaMedico ? 'Pago' : 'Pendente'}</span></td><td>${esc(pg ? dmy(pg) : '')}</td></tr>`
+}).join('')
+const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(nomeArquivo('pdf'))}</title><style>
+@page{size:A4 landscape;margin:10mm}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}body{font-family:Inter,'Segoe UI',Arial,sans-serif;color:#101828;font-size:9.5px;margin:0}
+h1{font-size:17px;margin:0;letter-spacing:-.01em}.sub{color:#667085;margin:3px 0 12px;font-size:10px}
+.kpis{display:flex;gap:8px;margin-bottom:12px}.kpi{flex:1;border:1px solid #eaecf0;border-radius:8px;padding:7px 10px}
+.kpi span{display:block;font-size:8px;text-transform:uppercase;letter-spacing:.06em;color:#667085;font-weight:600}.kpi b{font-size:13px}
+table{width:100%;border-collapse:collapse}th{background:#f9fafb;color:#475467;font-size:8px;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:6px;border-bottom:1px solid #eaecf0}
+td{padding:5px 6px;border-bottom:1px solid #f2f4f7;vertical-align:middle;white-space:nowrap}tr{page-break-inside:avoid}
+.r{text-align:right;font-variant-numeric:tabular-nums}.tom{white-space:normal;max-width:220px}.tom small{display:block;color:#667085;font-size:8px}
+.red{color:#d92d20;font-weight:700}.p{display:inline-block;padding:2px 8px;border-radius:99px;font-weight:600;font-size:8.5px}
+.p.ok{background:#ecfdf3;color:#067647}.p.v{background:#fef3f2;color:#b42318}.p.a{background:#fffaeb;color:#b54708}.p.m{background:#f2f4f7;color:#475467}
+.p.pg{background:#f0fdf9;color:#107569}.p.pd{background:#fdf2fa;color:#c11574}
+tfoot td{font-weight:700;border-top:1px solid #d0d5dd;border-bottom:0}
+</style></head><body>
+<h1>Notas fiscais — ${esc(NOMES_VIEW[view])}</h1>
+<div class="sub">AunordMED Financeiro · gerado em ${esc(dmy(new Date()))}${filtrosExport.length ? ' · ' + esc(filtrosExport.join(' · ')) : ''}</div>
+<div class="kpis">${resumo.map(([k, v]) => `<div class="kpi"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div>
+<table><thead><tr><th>Comp.</th><th>NF</th><th>Tomador / médico</th><th>Emissão</th><th class="r">Bruto</th><th>Status da nota</th><th>Prazo receb.</th><th>Situação da cobrança</th><th class="r">Repasse médico</th><th>Status repasse</th><th>Pago ao médico em</th></tr></thead>
+<tbody>${linhas}</tbody>
+<tfoot><tr><td colspan="4">${lista.length} nota(s)</td><td class="r">${esc(brl(soma(lista)))}</td><td colspan="3"></td><td class="r">${esc(brl(soma(lista, 'repasse')))}</td><td colspan="2"></td></tr></tfoot></table>
+</body></html>`
+const w = window.open('', '_blank')
+if (!w) { avisar('Permita pop-ups deste site para gerar o PDF'); return }
+w.document.open()
+w.document.write(html)
+w.document.close()
+w.focus()
+setTimeout(() => w.print(), 400)
+}
+
 
 const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
   const ordenar = (k) => setSort((s) => (s.k === k ? { k, dir: -s.dir } : { k, dir: 1 }))
@@ -600,7 +733,14 @@ const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
     <div className="nf3">
       {banner}
 
-      <div className="nf3-kpis">
+      {filtrosPainel.length > 0 && (
+<div className="nf3-filtro-ativo">
+<span>Painel filtrado por</span>
+{filtrosPainel.map((f) => <b key={f}>{f}</b>)}
+<button className="nf3-btn sm ghost" onClick={limparFiltros}>Limpar filtros ×</button>
+</div>
+)}
+<div className="nf3-kpis nf3-kpis5">
         <button className={`nf3-kpi ${view === 'receber' && chip === 'todas' ? 'active' : ''}`} onClick={() => irPara('receber')}>
           <div className="nf3-kpi-label"><i className="nf3-dot" style={{ background: 'var(--nf3-info)' }} />A receber</div>
           <div className="nf3-kpi-val">{brlCurto(soma(aReceber))}</div>
@@ -622,6 +762,11 @@ const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
           <div className="nf3-kpi-foot">{jan.dias >= 0 ? `prazo ${dm(jan.limite)} · faltam ${jan.dias}d` : `prazo encerrado em ${dm(jan.limite)}`}</div>
           <div className="nf3-bar"><i style={{ width: `${confPct}%` }} /></div>
         </button>
+<button className={`nf3-kpi roxo ${view === 'repassar' ? 'active' : ''}`} onClick={() => irPara('repassar')}>
+<div className="nf3-kpi-label"><i className="nf3-dot" style={{ background: '#7a5af8' }} />A repassar aos médicos</div>
+<div className="nf3-kpi-val">{brlCurto(soma(aRepassar, 'repasse'))}</div>
+<div className="nf3-kpi-foot">{aRepassar.length} nota(s) recebida(s) · repasse pendente</div>
+</button>
       </div>
 
       <div className="nf3-panel">
@@ -631,7 +776,7 @@ const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
             ['repassar', 'A repassar', aRepassar.length, false],
             ['conferencia', 'Conferência', confPend.length, jan.dias >= 0 && jan.dias <= 3 && confPend.length > 0],
             ['concluidas', 'Concluídas', concluidas.length, false],
-            ['todas', 'Todas', lista0.length, false],
+            ['todas', 'Todas', listaF.length, false],
           ].map(([k, l, c, alerta]) => (
             <button key={k} className={view === k ? 'on' : ''} onClick={() => {
               setView(k)
@@ -679,6 +824,10 @@ const irPara = (v, c = 'todas') => { setView(v); setChip(c) }
             <option value="">Todos médicos</option>
             {opcoesMedico.map((m) => <option key={m} value={m}>{m}</option>)}
           </select>
+<div className="nf3-export">
+<button className="nf3-btn sm" disabled={!lista.length} onClick={exportarExcel} title={`Baixar em Excel a lista "${NOMES_VIEW[view]}" com os filtros atuais`}>⬇ Excel</button>
+<button className="nf3-btn sm" disabled={!lista.length} onClick={exportarPDF} title={`Gerar PDF da lista "${NOMES_VIEW[view]}" com os filtros atuais`}>⬇ PDF</button>
+</div>
         </div>
 
         {view === 'receber' && chip === 'sem_prazo' && tomSemRegra > 0 && (
