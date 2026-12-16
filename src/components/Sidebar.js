@@ -17,6 +17,7 @@ const navItems = [
   { path: '/excecoes', icon: '🚩', label: 'Exceções de recebimento', badge: 'excecoes', badgeColor: 'orange' },
   { path: '/solicitacoes', icon: '📨', label: 'Solicitações', badge: 'solic', badgeColor: 'orange' },
   { path: '/comunicacao', icon: '📣', label: 'Central de Comunicação' },
+  { path: '/emitir', icon: '🧾', label: 'Emitir NFS-e (Branco)' },
   { section: 'Financeiro' },
   { path: '/fluxo-caixa', icon: '💰', label: 'Fluxo de caixa' },
   { path: '/contas', icon: '📅', label: 'Contas', badge: 'contas', badgeColor: 'blue' },
