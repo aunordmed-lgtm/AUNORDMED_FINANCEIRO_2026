@@ -20,6 +20,7 @@ export const EMPRESAS = [
     cnpj: '61892199000102',
     banco: null, // preencher agência/conta da 2HT1 para liberar o CNAB 240
   },
+  { id: 'BRANCO', schema: 'branco', nome: 'BRANCO CONSULTORIA', razao: 'BRANCO CONSULTORIA LTDA', cnpj: '64846513000109', regime: 'Simples Nacional', banco: null },
 ]
 
 const STORAGE_KEY = 'am_empresa'
