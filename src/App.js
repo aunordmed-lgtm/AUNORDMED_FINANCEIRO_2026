@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { ToastProvider } from './components/Toast'
 import { Login } from './pages/Login'
 import { AppLayout } from './pages/AppLayout'
+import { EmitirNota } from './pages/EmitirNota'
 import './index.css'
 
 function PrivateRoute({ children }) {
@@ -24,6 +25,7 @@ export default function App() {
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/comprovante" element={<ComprovantePage />} />
+<Route path="/emitir" element={<EmitirNota />} />
             <Route path="/*" element={
               <PrivateRoute>
                 <AppLayout />
